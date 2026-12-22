@@ -1,0 +1,219 @@
+# Copy this file to: .github/workflows/sync-to-scratchpad.yml
+# inside ANY GitHub repo whose code you want auto-sent to Cloud Scratchpad.
+#
+# Required GitHub Repo Secrets (Settings -> Secrets and variables -> Actions):
+#   SUPABASE_URL  -> e.g. https://xxxx.supabase.co
+#   SUPABASE_KEY  -> your Supabase publishable/anon key (or service_role key if RLS blocks anon writes)
+
+name: Sync Code to Cloud Scratchpad
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - "**/*.gs"
+      - "**/*.js"
+      - "**/*.ts"
+      - "**/*.html"
+      - "**/*.css"
+      - "**/*.json"
+      - "**/*.txt"
+  workflow_dispatch:
+
+concurrency:
+  group: scratchpad-sync
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Push files to Supabase scratchpad
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          SLOT_NAME: "GitHub"
+          # Optional: set to "true" if this repo has 1 main file and you also want it mirrored to the Script tab
+          SYNC_TO_SCRIPT_SLOT: "false"
+          FILE_EXTENSIONS: ".gs,.js,.ts,.html,.css,.json,.txt"
+          MAX_FILE_BYTES: "250000"
+          MAX_TOTAL_BYTES: "1500000"
+          MAX_REPOS_KEEP: "5"
+          REPO_NAME: ${{ github.repository }}
+          BRANCH_NAME: ${{ github.ref_name }}
+          COMMIT_SHA: ${{ github.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          python3 - <<'PY'
+          import datetime
+          import json
+          import os
+          import subprocess
+          import sys
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+          from pathlib import Path
+
+          supabase_url = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
+          supabase_key = os.environ.get("SUPABASE_KEY", "").strip()
+          if not supabase_url or not supabase_key:
+              print("::error::Missing SUPABASE_URL or SUPABASE_KEY repository secret.")
+              sys.exit(1)
+
+          slot_name = os.environ.get("SLOT_NAME", "GitHub").strip() or "GitHub"
+          sync_to_script = os.environ.get("SYNC_TO_SCRIPT_SLOT", "false").lower() == "true"
+          exts = {e.strip().lower() for e in os.environ.get("FILE_EXTENSIONS", "").split(",") if e.strip()}
+          max_file_bytes = int(os.environ.get("MAX_FILE_BYTES", "250000"))
+          max_total_bytes = int(os.environ.get("MAX_TOTAL_BYTES", "1500000"))
+          max_repos_keep = int(os.environ.get("MAX_REPOS_KEEP", "5"))
+
+          repo_name = os.environ.get("REPO_NAME", "unknown/repo")
+          branch_name = os.environ.get("BRANCH_NAME", "main")
+          commit_sha = os.environ.get("COMMIT_SHA", "")[:7]
+          before_sha = os.environ.get("BEFORE_SHA", "")
+          commit_msg = (os.environ.get("COMMIT_MESSAGE", "") or "").splitlines()[0][:160] if os.environ.get("COMMIT_MESSAGE") else ""
+
+          skip_dirs = {".git", ".github", "node_modules", "dist", "build", "__pycache__"}
+          skip_files = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml"}
+
+          def is_wanted(rel_path: str) -> bool:
+              parts = Path(rel_path).parts
+              if any(p in skip_dirs for p in parts):
+                  return False
+              name = Path(rel_path).name
+              if name in skip_files:
+                  return False
+              return Path(rel_path).suffix.lower() in exts
+
+          def list_repo_files():
+              out = subprocess.check_output(["git", "ls-files"], text=True)
+              return sorted(p for p in out.splitlines() if p and is_wanted(p))
+
+          def list_changed_files():
+              if not before_sha or set(before_sha) == {"0"}:
+                  return []
+              try:
+                  out = subprocess.check_output(
+                      ["git", "diff", "--name-only", "--diff-filter=ACMR", before_sha, "HEAD"],
+                      text=True,
+                      stderr=subprocess.DEVNULL,
+                  )
+                  return sorted(p for p in out.splitlines() if p and is_wanted(p))
+              except subprocess.CalledProcessError:
+                  return []
+
+          files = {}
+          total_bytes = 0
+          for rel in list_repo_files():
+              p = Path(rel)
+              if not p.is_file():
+                  continue
+              size = p.stat().st_size
+              if size > max_file_bytes:
+                  print(f"Skipping {rel} ({size} bytes > {max_file_bytes})")
+                  continue
+              if total_bytes + size > max_total_bytes:
+                  print(f"Stopping at {rel} (total limit {max_total_bytes} bytes reached)")
+                  break
+              try:
+                  content = p.read_text(encoding="utf-8")
+              except UnicodeDecodeError:
+                  print(f"Skipping binary/non-UTF8 file: {rel}")
+                  continue
+              files[rel] = content
+              total_bytes += size
+
+          if not files:
+              print("No matching UTF-8 code files found to sync.")
+              sys.exit(0)
+
+          changed = [f for f in list_changed_files() if f in files]
+          now_iso = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+          headers = {
+              "apikey": supabase_key,
+              "Content-Type": "application/json",
+          }
+          # Legacy JWT Supabase keys (eyJ...) require Authorization: Bearer.
+          if supabase_key.startswith("eyJ"):
+              headers["Authorization"] = f"Bearer {supabase_key}"
+
+          def supabase_get_slot(slot: str):
+              q = urllib.parse.urlencode({"slot_name": f"eq.{slot}", "select": "content"})
+              req = urllib.request.Request(f"{supabase_url}/rest/v1/scratchpad?{q}", headers=headers, method="GET")
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as resp:
+                      rows = json.loads(resp.read().decode("utf-8"))
+                      return rows[0].get("content") if rows else None
+              except urllib.error.HTTPError as e:
+                  body = e.read().decode("utf-8", errors="replace")
+                  print(f"::warning::Could not read existing '{slot}' slot ({e.code}): {body}")
+                  return None
+
+          def supabase_upsert_slot(slot: str, content: str):
+              upsert_headers = {**headers, "Prefer": "resolution=merge-duplicates,return=minimal"}
+              body = json.dumps({"slot_name": slot, "content": content}).encode("utf-8")
+              req = urllib.request.Request(
+                  f"{supabase_url}/rest/v1/scratchpad?on_conflict=slot_name",
+                  data=body,
+                  headers=upsert_headers,
+                  method="POST",
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as resp:
+                      print(f"Synced slot '{slot}' (HTTP {resp.status}).")
+              except urllib.error.HTTPError as e:
+                  err = e.read().decode("utf-8", errors="replace")
+                  print(f"::error::Supabase upsert failed for '{slot}' ({e.code}): {err}")
+                  sys.exit(1)
+
+          # Preserve other repositories already stored in the GitHub slot.
+          existing_raw = supabase_get_slot(slot_name)
+          repos = {}
+          if existing_raw:
+              try:
+                  parsed = json.loads(existing_raw)
+                  if isinstance(parsed, dict) and isinstance(parsed.get("repos"), dict):
+                      repos = parsed["repos"]
+              except json.JSONDecodeError:
+                  pass
+
+          repos[repo_name] = {
+              "branch": branch_name,
+              "commit": commit_sha,
+              "message": commit_msg,
+              "updated_at": now_iso,
+              "changed_files": changed,
+              "files": files,
+          }
+
+          # Keep only the most recently updated repos so payload stays fast and compact.
+          sorted_repos = sorted(
+              repos.items(),
+              key=lambda kv: kv[1].get("updated_at", "") if isinstance(kv[1], dict) else "",
+              reverse=True,
+          )[:max_repos_keep]
+
+          payload = {
+              "version": 1,
+              "latest_repo": repo_name,
+              "updated_at": now_iso,
+              "repos": dict(sorted_repos),
+          }
+
+          supabase_upsert_slot(slot_name, json.dumps(payload))
+          print(f"Uploaded {len(files)} file(s) from {repo_name} ({total_bytes} bytes). Changed: {changed or 'full sync'}")
+
+          if sync_to_script:
+              target = changed[0] if changed else next(iter(files))
+              supabase_upsert_slot("Script", files[target])
+              print(f"Mirrored '{target}' into 'Script' slot.")
+          PY

@@ -14,35 +14,99 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
   * { box-sizing: border-box; }
-  body { margin: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column; gap: 10px;
-         padding: 12px; max-width: 1000px; margin-inline: auto; background: #0d1117; color: #e6edf3;
-         font-family: system-ui, sans-serif; }
-  .row { display: flex; gap: 8px; }
-  button { flex: 1; min-height: 48px; border: 1px solid #30363d; border-radius: 10px; background: #161b22;
-           color: inherit; font-size: 15px; font-weight: 600; cursor: pointer; touch-action: manipulation; }
+  body { margin: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column; gap: 8px;
+         padding: 12px; max-width: 1050px; margin-inline: auto; background: #0d1117; color: #e6edf3;
+         font-family: system-ui, -apple-system, sans-serif; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  nav.row { flex-wrap: nowrap; overflow-x: auto; }
+  button { flex: 1; min-height: 44px; padding: 0 10px; border: 1px solid #30363d; border-radius: 10px;
+           background: #161b22; color: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+           touch-action: manipulation; position: relative; white-space: nowrap; }
+  button:hover { background: #1f2630; }
   button.active { background: #1f6feb; border-color: #1f6feb; }
-  #copy { flex: none; width: 100%; background: #238636; border-color: #238636; font-size: 17px; }
+  button.has-update::after {
+    content: ""; position: absolute; top: 7px; right: 7px; width: 8px; height: 8px;
+    border-radius: 50%; background: #3fb950; box-shadow: 0 0 0 2px #161b22;
+  }
+  button.active.has-update::after { box-shadow: 0 0 0 2px #1f6feb; }
+  #copy { flex: 2; background: #238636; border-color: #238636; font-size: 16px; min-height: 48px; }
+  #copy:hover { background: #2ea043; }
+  #paste { flex: 1; min-height: 48px; }
   #clear { color: #ff7b72; }
+  .hidden { display: none !important; }
+  #ghBar {
+    display: flex; flex-direction: column; gap: 6px; padding: 8px 10px;
+    border: 1px solid #30363d; border-radius: 10px; background: #161b22; font-size: 13px;
+  }
+  .gh-controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  select {
+    min-height: 36px; padding: 0 10px; border: 1px solid #30363d; border-radius: 8px;
+    background: #0d1117; color: #e6edf3; font-size: 13px; font-family: ui-monospace, Menlo, Consolas, monospace;
+    max-width: 100%; flex: 1; min-width: 140px;
+  }
+  .gh-meta { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; color: #8b949e; font-size: 12px; }
+  .gh-msg { color: #c9d1d9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+  .badge {
+    display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600;
+    background: #23863626; color: #3fb950; border: 1px solid #23863666;
+  }
+  .file-chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
+  .chip {
+    flex: 0 0 auto; min-height: 32px; padding: 0 10px; border-radius: 8px; font-size: 12px;
+    font-family: ui-monospace, Menlo, Consolas, monospace; font-weight: 500;
+    border: 1px solid #30363d; background: #0d1117; color: #c9d1d9;
+  }
+  .chip.active { background: #1f6feb26; border-color: #1f6feb; color: #58a6ff; }
+  .chip.changed { border-color: #23863699; }
+  .chip.changed::before { content: "● "; color: #3fb950; }
   textarea { flex: 1; min-height: 120px; width: 100%; resize: none; padding: 12px; border-radius: 10px;
              border: 1px solid #30363d; background: #010409; color: inherit; line-height: 1.5; tab-size: 4;
-             font: 16px/1.5 ui-monospace, Menlo, Consolas, monospace; font-variant-ligatures: none; }
+             font: 15px/1.5 ui-monospace, Menlo, Consolas, monospace; font-variant-ligatures: none; }
   textarea:focus { outline: 2px solid #1f6feb; }
-  .meta { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; color: #8b949e; }
+  textarea[readonly] { background: #090d13; }
+  .meta { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 12px; color: #8b949e; }
   #status { text-align: right; overflow-wrap: anywhere; }
   #status.ok { color: #3fb950; }
+  #status.warn { color: #d29922; }
   #status.err { color: #ff7b72; }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px;
+         vertical-align: middle; background: #8b949e; }
+  .dot.live { background: #3fb950; }
+  .dot.poll { background: #d29922; }
+  .empty-hint { color: #8b949e; font-size: 12px; }
 </style>
 </head>
 <body>
   <nav class="row" id="tabs">
+    <button data-slot="GitHub">GitHub</button>
     <button data-slot="Script">Script</button>
     <button data-slot="Formula">Formula</button>
+    <button data-slot="Email">Email</button>
     <button data-slot="Notes">Notes</button>
   </nav>
-  <div class="meta"><span id="count"></span><span id="status" role="status"></span></div>
+
+  <div id="ghBar" class="hidden">
+    <div class="gh-controls">
+      <select id="repoSelect" aria-label="Repository" class="hidden"></select>
+      <span id="ghBadge" class="badge hidden">Updated</span>
+      <span id="ghInfo" class="empty-hint"></span>
+    </div>
+    <div id="ghMsg" class="gh-msg hidden"></div>
+    <div id="fileChips" class="file-chips hidden"></div>
+  </div>
+
+  <div class="meta">
+    <span id="count"></span>
+    <span id="status" role="status"><span class="dot" id="syncDot"></span><span id="statusText"></span></span>
+  </div>
+
   <textarea id="editor" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"
             placeholder="Paste here..."></textarea>
-  <button id="copy">Copy All</button>
+
+  <div class="row">
+    <button id="copy">Copy All</button>
+    <button id="paste">Paste</button>
+  </div>
   <div class="row">
     <button id="save">Save / Sync</button>
     <button id="pull">Refresh / Pull</button>
@@ -54,44 +118,257 @@ const $ = id => document.getElementById(id);
 const editor = $("editor");
 const tabs = [...document.querySelectorAll("[data-slot]")];
 const configured = !SUPABASE_URL.startsWith("YOUR_") && !SUPABASE_ANON_KEY.startsWith("YOUR_");
-let db = null, setupError = "Add SUPABASE_URL and SUPABASE_ANON_KEY in index.html";
+const GITHUB_SLOT = "GitHub";
+const POLL_MS = 10000;
+
+let db = null, setupError = "Add SUPABASE_URL and SUPABASE_ANON_KEY in index_1.html";
+let realtimeMode = "connecting"; // "live" | "poll" | "connecting"
+let pollTimer = null;
+
 if (configured) {
   try { db = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY); }
   catch (e) { setupError = e.message; }
 }
 
-// Unsaved text is also kept on this device, so a closed tab or lost network doesn't lose it.
+// Local device draft protection so a closed tab or dropped network never loses unsaved edits.
 const draftKey = s => "scratchpad-draft-" + s;
 function readDraft(s) { try { return localStorage.getItem(draftKey(s)); } catch { return null; } }
 function writeDraft(s, v) {
   try { v === null ? localStorage.removeItem(draftKey(s)) : localStorage.setItem(draftKey(s), v); } catch {}
 }
+function readPref(k, fallback) { try { return localStorage.getItem(k) ?? fallback; } catch { return fallback; } }
+function writePref(k, v) { try { localStorage.setItem(k, v); } catch {} }
 
 const slots = {};
 for (const { dataset: { slot } } of tabs) {
-  const draft = readDraft(slot);
-  slots[slot] = { text: draft ?? "", dirty: draft !== null, version: 0, timer: null,
-                  queue: Promise.resolve(), status: ["", ""] };
+  const draft = slot === GITHUB_SLOT ? null : readDraft(slot);
+  slots[slot] = {
+    text: draft ?? "",
+    dirty: draft !== null,
+    version: 0,
+    timer: null,
+    queue: Promise.resolve(),
+    status: ["", ""],
+    hasUpdate: false
+  };
 }
-let active = "Script";
+
+// Parsed state for the GitHub auto-sync tab.
+let ghData = null;
+let ghRepo = readPref("scratchpad-gh-repo", "");
+let ghFile = readPref("scratchpad-gh-file", "");
+let ghRawMode = false;
+
+const savedTab = readPref("scratchpad-active", "Script");
+let active = slots[savedTab] ? savedTab : "Script";
+
+function timeStr(iso) {
+  if (!iso) return new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return iso;
+  const diffSec = Math.round((Date.now() - d.getTime()) / 1000);
+  if (diffSec < 60 && diffSec >= -30) return "just now";
+  const sameDay = d.toDateString() === new Date().toDateString();
+  return sameDay
+    ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+function updateSyncDot() {
+  const dot = $("syncDot");
+  dot.className = "dot" + (realtimeMode === "live" ? " live" : realtimeMode === "poll" ? " poll" : "");
+}
 
 function setStatus(slot, msg, type = "") {
   slots[slot].status = [msg, type];
-  if (slot === active) { $("status").textContent = msg; $("status").className = type; }
+  if (slot === active) {
+    $("statusText").textContent = msg;
+    $("status").className = type;
+    updateSyncDot();
+  }
+}
+
+function updateTabBadges() {
+  tabs.forEach(b => {
+    const slot = b.dataset.slot;
+    b.classList.toggle("active", slot === active);
+    b.classList.toggle("has-update", Boolean(slots[slot].hasUpdate) && slot !== active);
+  });
 }
 
 function updateCount() {
   const t = editor.value;
-  $("count").textContent = `${t ? t.split("\n").length : 0} lines · ${[...t].length} chars`;
+  const lines = t ? t.split("\n").length : 0;
+  const chars = [...t].length;
+  $("count").textContent = `${lines} lines · ${chars} chars`;
+}
+
+function parseGitHubPayload(raw) {
+  if (!raw || !raw.trim()) return null;
+  try {
+    const obj = JSON.parse(raw);
+    if (obj && typeof obj === "object" && obj.repos && typeof obj.repos === "object") {
+      return obj;
+    }
+    // Single-repo shorthand format support.
+    if (obj && typeof obj === "object" && obj.files && typeof obj.files === "object") {
+      const name = obj.repo || "Repository";
+      return {
+        version: 1,
+        latest_repo: name,
+        updated_at: obj.updated_at || "",
+        repos: { [name]: obj }
+      };
+    }
+  } catch {}
+  return null;
+}
+
+function getRepoEntry() {
+  if (!ghData || !ghData.repos) return null;
+  const names = Object.keys(ghData.repos);
+  if (!names.length) return null;
+  if (!ghRepo || !ghData.repos[ghRepo]) {
+    ghRepo = (ghData.latest_repo && ghData.repos[ghData.latest_repo])
+      ? ghData.latest_repo
+      : names[0];
+    writePref("scratchpad-gh-repo", ghRepo);
+  }
+  return ghData.repos[ghRepo];
+}
+
+function getOrderedFiles(entry) {
+  const files = Object.keys(entry?.files || {});
+  const changed = new Set(entry?.changed_files || []);
+  return files.sort((a, b) => {
+    const ac = changed.has(a) ? 0 : 1;
+    const bc = changed.has(b) ? 0 : 1;
+    if (ac !== bc) return ac - bc;
+    return a.localeCompare(b);
+  });
+}
+
+function renderGitHubView() {
+  const isGH = active === GITHUB_SLOT;
+  $("ghBar").classList.toggle("hidden", !isGH);
+  $("save").classList.toggle("hidden", isGH && !ghRawMode);
+  $("paste").classList.toggle("hidden", isGH && !ghRawMode);
+  $("clear").classList.toggle("hidden", isGH && !ghRawMode);
+
+  if (!isGH) {
+    editor.readOnly = false;
+    editor.placeholder = active === "Email"
+      ? "Paste email draft or text to sync between phone & PC..."
+      : "Paste here...";
+    return;
+  }
+
+  ghData = parseGitHubPayload(slots[GITHUB_SLOT].text);
+  if (!ghData) {
+    ghRawMode = Boolean(slots[GITHUB_SLOT].text.trim());
+    $("repoSelect").classList.add("hidden");
+    $("fileChips").classList.add("hidden");
+    $("ghMsg").classList.add("hidden");
+    $("ghBadge").classList.add("hidden");
+    editor.readOnly = false;
+    $("ghInfo").textContent = ghRawMode
+      ? "Raw text in GitHub slot"
+      : "No GitHub push yet — run the sync workflow from any repo to auto-fill this tab.";
+    editor.value = slots[GITHUB_SLOT].text;
+    editor.placeholder = "Push code from GitHub with the sync action, and it will appear here automatically.";
+    updateCount();
+    return;
+  }
+
+  ghRawMode = false;
+  editor.readOnly = true;
+  const repoNames = Object.keys(ghData.repos);
+  const repoSel = $("repoSelect");
+  const entry = getRepoEntry();
+
+  if (repoNames.length > 1) {
+    repoSel.innerHTML = "";
+    repoNames
+      .sort((a, b) => (ghData.repos[b].updated_at || "").localeCompare(ghData.repos[a].updated_at || ""))
+      .forEach(name => {
+        const opt = document.createElement("option");
+        opt.value = name;
+        opt.textContent = name;
+        repoSel.appendChild(opt);
+      });
+    repoSel.value = ghRepo;
+    repoSel.classList.remove("hidden");
+  } else {
+    repoSel.classList.add("hidden");
+  }
+
+  const changedSet = new Set(entry?.changed_files || []);
+  const orderedFiles = getOrderedFiles(entry);
+  if (!ghFile || !entry?.files?.[ghFile]) {
+    ghFile = orderedFiles[0] || "";
+    writePref("scratchpad-gh-file", ghFile);
+  }
+
+  const label = repoNames.length > 1 ? "" : `${ghRepo} · `;
+  const branch = entry?.branch ? `${entry.branch}` : "";
+  const commit = entry?.commit ? ` @ ${String(entry.commit).slice(0, 7)}` : "";
+  const when = entry?.updated_at ? ` · ${timeStr(entry.updated_at)}` : "";
+  $("ghInfo").textContent = `${label}${branch}${commit}${when}`;
+
+  const msgEl = $("ghMsg");
+  if (entry?.message) {
+    msgEl.textContent = entry.message;
+    msgEl.classList.remove("hidden");
+  } else {
+    msgEl.classList.add("hidden");
+  }
+
+  const badge = $("ghBadge");
+  if (changedSet.size > 0 && changedSet.has(ghFile)) {
+    badge.textContent = "Changed";
+    badge.classList.remove("hidden");
+  } else {
+    badge.classList.add("hidden");
+  }
+
+  const chips = $("fileChips");
+  chips.innerHTML = "";
+  if (orderedFiles.length > 0) {
+    orderedFiles.forEach(f => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "chip" + (f === ghFile ? " active" : "") + (changedSet.has(f) ? " changed" : "");
+      btn.textContent = f;
+      btn.title = changedSet.has(f) ? `${f} (changed in latest push)` : f;
+      btn.onclick = () => {
+        ghFile = f;
+        writePref("scratchpad-gh-file", ghFile);
+        renderGitHubView();
+      };
+      chips.appendChild(btn);
+    });
+    chips.classList.remove("hidden");
+  } else {
+    chips.classList.add("hidden");
+  }
+
+  editor.value = ghFile ? (entry?.files?.[ghFile] ?? "") : "";
+  updateCount();
 }
 
 function show() {
-  editor.value = slots[active].text;
-  updateCount();
+  if (active === GITHUB_SLOT) {
+    renderGitHubView();
+  } else {
+    renderGitHubView();
+    editor.value = slots[active].text;
+    updateCount();
+  }
   setStatus(active, ...slots[active].status);
+  updateTabBadges();
 }
 
-// Saves run one after another per slot, so an older save can never land after a newer one.
+// Saves run sequentially per slot so an older save can never overwrite a newer one.
 function save(slot) {
   const s = slots[slot];
   clearTimeout(s.timer);
@@ -105,8 +382,11 @@ function save(slot) {
       if (error) throw error;
       if (version === s.version) {
         s.dirty = false;
+        s.hasUpdate = false;
         writeDraft(slot, null);
-        setStatus(slot, "Synced", "ok");
+        const modeLabel = realtimeMode === "live" ? "Live" : "Synced";
+        setStatus(slot, `${modeLabel} · ${timeStr()}`, "ok");
+        updateTabBadges();
       }
     } catch (e) {
       setStatus(slot, "Error: " + e.message, "err");
@@ -114,36 +394,84 @@ function save(slot) {
   });
 }
 
-// force = true only when you tap Refresh / Pull and agree to discard unsaved text.
-async function pull(slot, force = false) {
+function applyRemoteContent(slot, newContent, source = "Synced") {
+  const s = slots[slot];
+  const incoming = newContent ?? "";
+  if (slot !== GITHUB_SLOT && s.dirty && incoming !== s.text) {
+    s.hasUpdate = true;
+    setStatus(slot, "Remote update — tap Pull to load", "warn");
+    updateTabBadges();
+    return;
+  }
+  const changed = incoming !== s.text;
+  s.text = incoming;
+  s.dirty = false;
+  if (slot !== GITHUB_SLOT) writeDraft(slot, null);
+
+  if (slot === active) {
+    s.hasUpdate = false;
+    if (active === GITHUB_SLOT) {
+      // Auto-focus latest repo/changed file when a new GitHub push arrives.
+      if (changed) {
+        const parsed = parseGitHubPayload(incoming);
+        if (parsed?.latest_repo) {
+          ghRepo = parsed.latest_repo;
+          writePref("scratchpad-gh-repo", ghRepo);
+          const changedFiles = parsed.repos?.[ghRepo]?.changed_files;
+          if (Array.isArray(changedFiles) && changedFiles.length > 0) {
+            ghFile = changedFiles[0];
+            writePref("scratchpad-gh-file", ghFile);
+          }
+        }
+      }
+      renderGitHubView();
+    } else if (editor.value !== s.text) {
+      editor.value = s.text;
+      updateCount();
+    }
+  } else if (changed) {
+    s.hasUpdate = true;
+  }
+
+  const label = realtimeMode === "live" ? "Live" : source;
+  setStatus(slot, `${label} · ${timeStr()}`, "ok");
+  updateTabBadges();
+}
+
+// force = true only when the user explicitly taps Refresh / Pull and confirms discarding unsaved text.
+async function pull(slot, force = false, silent = false) {
   const s = slots[slot];
   await s.queue;
   if (!db) return setStatus(slot, "Error: " + setupError, "err");
-  if (s.dirty && !force) return setStatus(slot, "Unsaved on this device: tap Save or Pull", "err");
+  if (slot !== GITHUB_SLOT && s.dirty && !force) {
+    if (!silent) setStatus(slot, "Unsaved on this device: tap Save or Pull", "warn");
+    return;
+  }
   const version = s.version;
-  setStatus(slot, "Pulling...");
+  if (!silent) setStatus(slot, "Pulling...");
   try {
     const { data, error } = await db.from("scratchpad")
       .select("content").eq("slot_name", slot).maybeSingle();
     if (error) throw error;
-    if (version !== s.version) return; // you typed while it was loading, so keep your text
+    if (version !== s.version) return;
     clearTimeout(s.timer);
-    s.text = data?.content ?? "";
-    s.dirty = false;
-    writeDraft(slot, null);
-    if (slot === active && editor.value !== s.text) { editor.value = s.text; updateCount(); }
-    setStatus(slot, "Synced", "ok");
+    if (force) {
+      s.dirty = false;
+      if (slot !== GITHUB_SLOT) writeDraft(slot, null);
+    }
+    applyRemoteContent(slot, data?.content ?? "", "Synced");
   } catch (e) {
-    setStatus(slot, "Error: " + e.message, "err");
+    if (!silent) setStatus(slot, "Error: " + e.message, "err");
   }
 }
 
 function edited() {
   const slot = active, s = slots[slot];
+  if (slot === GITHUB_SLOT && !ghRawMode) return;
   s.text = editor.value;
   s.dirty = true;
   s.version++;
-  writeDraft(slot, s.text);
+  if (slot !== GITHUB_SLOT) writeDraft(slot, s.text);
   updateCount();
   setStatus(slot, "Unsaved changes...");
   clearTimeout(s.timer);
@@ -151,51 +479,144 @@ function edited() {
 }
 
 function select(slot) {
-  if (slot !== active && slots[active].dirty) save(active);
+  if (slot !== active && slots[active].dirty && active !== GITHUB_SLOT) save(active);
   active = slot;
-  tabs.forEach(b => b.classList.toggle("active", b.dataset.slot === slot));
+  slots[slot].hasUpdate = false;
+  writePref("scratchpad-active", slot);
   show();
-  pull(slot);
+  pull(slot, false, false);
+}
+
+function startPolling() {
+  if (pollTimer) return;
+  pollTimer = setInterval(() => {
+    if (document.visibilityState === "visible" && !slots[active].dirty) {
+      pull(active, false, true);
+    }
+  }, POLL_MS);
+}
+
+function stopPolling() {
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+}
+
+function startRealtime() {
+  if (!db || typeof db.channel !== "function") {
+    realtimeMode = "poll";
+    startPolling();
+    return;
+  }
+  const channel = db.channel("scratchpad-live")
+    .on(
+      "postgres_changes",
+      { event: "*", schema: "public", table: "scratchpad" },
+      payload => {
+        const row = payload.new;
+        if (!row || !row.slot_name || !slots[row.slot_name]) return;
+        applyRemoteContent(row.slot_name, row.content ?? "", "Live");
+      }
+    )
+    .subscribe(status => {
+      if (status === "SUBSCRIBED") {
+        realtimeMode = "live";
+        stopPolling();
+        updateSyncDot();
+        if (!slots[active].dirty) setStatus(active, `Live · ${timeStr()}`, "ok");
+      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+        realtimeMode = "poll";
+        startPolling();
+        updateSyncDot();
+      }
+    });
+
+  // Fallback polling while waiting for Realtime (or if table publication isn't enabled).
+  startPolling();
+  return channel;
 }
 
 editor.addEventListener("input", edited);
 tabs.forEach(b => b.onclick = () => select(b.dataset.slot));
+$("repoSelect").onchange = e => {
+  ghRepo = e.target.value;
+  ghFile = "";
+  writePref("scratchpad-gh-repo", ghRepo);
+  writePref("scratchpad-gh-file", ghFile);
+  renderGitHubView();
+};
 $("save").onclick = () => save(active);
 $("pull").onclick = () => {
-  const dirty = slots[active].dirty;
+  const dirty = active !== GITHUB_SLOT && slots[active].dirty;
   if (dirty && !confirm("Discard unsaved text and load the cloud copy?")) return;
   clearTimeout(slots[active].timer);
-  pull(active, dirty);
+  pull(active, dirty, false);
 };
 $("clear").onclick = () => {
+  if (active === GITHUB_SLOT && !ghRawMode) return;
   if (!editor.value || !confirm(`Clear the ${active} slot on all devices?`)) return;
   editor.value = "";
   edited();
   save(active);
 };
 
+async function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {}
+  }
+  const prevReadOnly = editor.readOnly;
+  editor.readOnly = false;
+  editor.focus();
+  editor.select();
+  editor.setSelectionRange(0, editor.value.length);
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch {}
+  editor.readOnly = prevReadOnly;
+  window.getSelection?.().removeAllRanges();
+  return ok;
+}
+
 let copyTimer;
 $("copy").onclick = async () => {
-  try {
-    await navigator.clipboard.writeText(editor.value);
-    $("copy").textContent = "Copied!";
-  } catch {
-    $("copy").textContent = "Copy failed: select the text manually";
-  }
+  const ok = await copyText(editor.value);
+  $("copy").textContent = ok ? "Copied!" : "Copy failed — select manually";
   clearTimeout(copyTimer);
   copyTimer = setTimeout(() => $("copy").textContent = "Copy All", 1500);
 };
 
-// Ctrl+S / Cmd+S saves
+$("paste").onclick = async () => {
+  if (active === GITHUB_SLOT && !ghRawMode) return;
+  try {
+    const text = await navigator.clipboard.readText();
+    if (!text) return setStatus(active, "Clipboard is empty", "warn");
+    editor.value = text;
+    edited();
+    save(active);
+  } catch {
+    setStatus(active, "Tap the box & paste manually", "warn");
+    editor.focus();
+  }
+};
+
+// Ctrl+S / Cmd+S saves immediately
 addEventListener("keydown", e => {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); save(active); }
-});
-// Save when leaving the app, pull fresh text when coming back
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "hidden") { if (slots[active].dirty && slots[active].timer) save(active); }
-  else pull(active);
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+    e.preventDefault();
+    if (active !== GITHUB_SLOT || ghRawMode) save(active);
+  }
 });
 
+// Save when leaving the tab, pull fresh text when coming back
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") {
+    if (active !== GITHUB_SLOT && slots[active].dirty && slots[active].timer) save(active);
+  } else {
+    pull(active, false, true);
+  }
+});
+
+startRealtime();
 select(active);
 </script>
 </body>
